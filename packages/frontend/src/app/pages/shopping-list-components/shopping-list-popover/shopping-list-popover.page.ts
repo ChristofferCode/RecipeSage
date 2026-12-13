@@ -17,6 +17,7 @@ import { LoadingService } from "../../../services/loading.service";
 import { UtilService, RouteMap } from "../../../services/util.service";
 import { PreferencesService } from "../../../services/preferences.service";
 import {
+  HOLMGATAN_STORE_SECTIONS,
   GlobalPreferenceKey,
   ShoppingListPreferenceKey,
 } from "@recipesage/util/shared";
@@ -277,7 +278,9 @@ export class ShoppingListPopoverPage {
       component: ShoppingListCategoryOrderModalPage,
       componentProps: {
         shoppingListId: this.shoppingListId,
-        categoryOrder: this.shoppingList.categoryOrder || undefined,
+        categoryOrder:
+          this.shoppingList.categoryOrder ||
+          HOLMGATAN_STORE_SECTIONS.join("\n"),
       },
     });
     this.dismiss();

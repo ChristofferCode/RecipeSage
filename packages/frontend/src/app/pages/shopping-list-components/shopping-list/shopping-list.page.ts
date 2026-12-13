@@ -21,6 +21,8 @@ import { UtilService, RouteMap } from "../../../services/util.service";
 import { PreferencesService } from "../../../services/preferences.service";
 import {
   SHOPPING_LIST_CATEGORY_I18N,
+  HOLMGATAN_STORE_SECTIONS,
+  HOLMGATAN_LEGACY_CATEGORY_MAP,
   ShoppingListItemSummariesByGroupAndCategory,
   ShoppingListPreferenceKey,
 } from "@recipesage/util/shared";
@@ -266,7 +268,7 @@ export class ShoppingListPage {
       items,
       this.preferences[ShoppingListPreferenceKey.SortBy],
       this.parseCategoryTitle("::uncategorized"),
-      categoryOrder,
+      categoryOrder || HOLMGATAN_STORE_SECTIONS.join("\n"),
     );
 
     this.items = sortedItems;
@@ -700,6 +702,11 @@ export class ShoppingListPage {
   parseCategoryTitle(title: string) {
     if (title.startsWith("::")) {
       const i18nKey = title.substring(2);
+      // Holmgatan: kategoriseringstjänsten svarar med butikens avdelningsnamn,
+      // och äldre poster med RecipeSages nycklar översätts till samma namn.
+      if (HOLMGATAN_STORE_SECTIONS.includes(i18nKey)) return i18nKey;
+      if (HOLMGATAN_LEGACY_CATEGORY_MAP[i18nKey])
+        return HOLMGATAN_LEGACY_CATEGORY_MAP[i18nKey];
       const i18nStr = categoryTitlesToi18n[i18nKey];
       if (!i18nStr)
         return this.translate.instant(categoryTitlesToi18n.uncategorized);

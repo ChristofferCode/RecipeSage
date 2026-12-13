@@ -23,6 +23,7 @@ import {
   IonLabel,
 } from "@ionic/angular";
 import {
+  HOLMGATAN_STORE_SECTIONS,
   SHOPPING_LIST_CATEGORY_I18N,
   SHOPPING_LIST_ITEMS_TITLE_LENGTH_LIMIT,
 } from "@recipesage/util/shared";
@@ -143,9 +144,8 @@ export class ShoppingListItemComponent {
   }
 
   async generateBuiltinCategories() {
-    this.builtinCategories = await Promise.all(
-      this.builtinCategoryI18n.map((el) => this.translate.get(el).toPromise()),
-    );
+    // Holmgatan: butikens avdelningar i stället för RecipeSages engelska kategorier
+    this.builtinCategories = [...HOLMGATAN_STORE_SECTIONS];
 
     this.refreshCategories();
   }
@@ -153,10 +153,11 @@ export class ShoppingListItemComponent {
   refreshCategories() {
     const collator = new Intl.Collator(this.utilService.getCurrentLocale());
 
+    // Holmgatan: avdelningarna i butiksordning, egna kategorier sist
     this.categories = [
       ...this.builtinCategories,
-      ...this.getUserKnownCategories(),
-    ].sort(collator.compare);
+      ...this.getUserKnownCategories().sort(collator.compare),
+    ];
   }
 
   onComplete() {
