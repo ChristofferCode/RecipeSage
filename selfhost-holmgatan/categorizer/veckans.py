@@ -216,11 +216,56 @@ def api(method: str, path: str, auth: str, body=None, timeout=90):
 REVIEW_FIELDS = ["title", "description", "yield", "activeTime", "totalTime", "ingredients", "instructions", "notes"]
 
 
+def page_text(url: str) -> str:
+    """Sidans synliga text, för sidor där RecipeSage inte hittar något recept."""
+    from html.parser import HTMLParser
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("Ogiltig länk.")
+    req = urllib.request.Request(url, headers={"user-agent": "Mozilla/5.0 (RecipeSage Holmgatan)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        html = r.read(5_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+
+    class Text(HTMLParser):
+        skip_tags = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe"}
+
+        def __init__(self):
+            super().__init__()
+            self.parts, self.skip = [], 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag in self.skip_tags:
+                self.skip += 1
+            elif tag in ("p", "li", "br", "div", "h1", "h2", "h3", "h4", "tr"):
+                self.parts.append("\n")
+
+        def handle_endtag(self, tag):
+            if tag in self.skip_tags and self.skip:
+                self.skip -= 1
+
+        def handle_data(self, data):
+            if not self.skip and data.strip():
+                self.parts.append(data.strip() + " ")
+
+    t = Text()
+    t.feed(html)
+    lines = [ln.strip() for ln in "".join(t.parts).splitlines() if ln.strip()]
+    return "\n".join(lines)[:60000]
+
+
 def review_recipe(recipe: dict) -> dict:
     """Granska ett hämtat recept: likrikta ingredienserna och rätta uppenbara fel.
+    Hittade RecipeSage inget recept på sidan läser Claude det ur sidans text.
     Svarar med fälten (ändrade eller inte) och en lista över ändringarna."""
     registry = INGREDIENTS_FILE.read_text() if INGREDIENTS_FILE.exists() else ""
     original = {f: (recipe.get(f) or "") for f in REVIEW_FIELDS}
+    content = [{"type": "text", "text": json.dumps(original, ensure_ascii=False)}]
+    extract = not original["ingredients"].strip() and not original["instructions"].strip() and recipe.get("url")
+    if extract:
+        content.append({"type": "text", "text":
+            "RecipeSage hittade inget recept på sidan, så fälten ovan är tomma. Läs receptet ur sidans text nedan och "
+            "fyll i fälten (sedan likriktat och rättat som vanligt). Skriv först i changes att receptet lästes direkt "
+            "från sidans text. Finns inget recept på sidan: lämna ingredients och instructions tomma.\n\n"
+            "Sidans text:\n" + page_text(str(recipe["url"]))})
     result = ask(
         "Du granskar recept som en familj just har hämtat från en webbsida till sin receptbok (RecipeSage). "
         "Gör två saker:\n"
@@ -236,7 +281,7 @@ def review_recipe(recipe: dict) -> dict:
         "konkret (t.ex. 'Bytte \"vetemjöl special\" mot \"vetemjöl\"', 'Tog bort reklamtext ur instruktionerna'). "
         "Slå ihop många likartade namnbyten till en rad med exempel. Tom lista om inget behövde ändras.\n\n"
         + registry,
-        [{"type": "text", "text": json.dumps(original, ensure_ascii=False)}],
+        content,
         {"type": "object", "properties": {
             **{f: {"type": "string"} for f in REVIEW_FIELDS},
             "changes": {"type": "array", "items": {"type": "string"}}},
@@ -249,8 +294,6 @@ def review_recipe(recipe: dict) -> dict:
 def import_recipe(url: str, auth: str) -> str:
     from urllib.parse import quote, urlparse
     clip = api("GET", "clip?url=" + quote(url, safe=""), auth)
-    if not clip.get("title") or not clip.get("ingredients"):
-        raise ValueError("Receptet gick inte att läsa från sidan.")
     image_ids = []
     if clip.get("imageURL"):
         try:
@@ -261,12 +304,14 @@ def import_recipe(url: str, auth: str) -> str:
         "title": clip["title"][:254], "description": clip.get("description") or "", "yield": clip.get("yield") or "",
         "activeTime": clip.get("activeTime") or "", "totalTime": clip.get("totalTime") or "",
         "source": urlparse(url).hostname.removeprefix("www."), "url": url, "notes": clip.get("notes") or "",
-        "ingredients": clip["ingredients"], "instructions": clip.get("instructions") or "",
+        "ingredients": clip.get("ingredients") or "", "instructions": clip.get("instructions") or "",
         "rating": None, "folder": "main", "labelIds": [], "imageIds": image_ids,
     }
     reviewed = review_recipe(recipe)
     changes = reviewed.pop("changes")
     recipe.update(reviewed)
+    if not recipe["ingredients"].strip() or not recipe["title"].strip():
+        raise ValueError("Receptet gick inte att läsa från sidan.")
     return api("POST", "trpc/recipes.createRecipe", auth, recipe)["id"], changes
 
 

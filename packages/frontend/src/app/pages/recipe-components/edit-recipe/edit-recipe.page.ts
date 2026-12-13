@@ -1789,22 +1789,8 @@ export class EditRecipePage {
       }
     }
 
-    if (!this.recipe.ingredients?.trim() && !this.recipe.instructions?.trim()) {
-      const emptyResultMessage = await this.translate
-        .get("pages.editRecipe.clip.emptyResult")
-        .toPromise();
-      (
-        await this.alertCtrl.create({
-          header: failedHeader,
-          message: emptyResultMessage,
-          buttons: [
-            {
-              text: okay,
-            },
-          ],
-        })
-      ).present();
-    }
+    // Holmgatan: ett tomt resultat hanteras efter Claude-granskningen nedan,
+    // som då läser receptet ur sidans text.
 
     if (response.imageURL?.trim().length) {
       const IMAGE_LOADING_TIMEOUT = 3000;
@@ -1830,8 +1816,22 @@ export class EditRecipePage {
 
     loading.dismiss();
 
-    if (this.recipe.ingredients?.trim() || this.recipe.instructions?.trim()) {
-      await this.holmgatanReviewRecipe();
+    const reviewed = await this.holmgatanReviewRecipe(url);
+    if (
+      !reviewed &&
+      !this.recipe.ingredients?.trim() &&
+      !this.recipe.instructions?.trim()
+    ) {
+      const emptyResultMessage = await this.translate
+        .get("pages.editRecipe.clip.emptyResult")
+        .toPromise();
+      (
+        await this.alertCtrl.create({
+          header: failedHeader,
+          message: emptyResultMessage,
+          buttons: [{ text: okay }],
+        })
+      ).present();
     }
   }
 
@@ -1840,7 +1840,7 @@ export class EditRecipePage {
    * hämtat recept, och visa vad som ändrades. Receptet är inte sparat än, så
    * användaren kan ångra eller redigera innan det sparas.
    */
-  async holmgatanReviewRecipe() {
+  async holmgatanReviewRecipe(url: string): Promise<boolean> {
     const fields = [
       "title",
       "description",
@@ -1867,7 +1867,7 @@ export class EditRecipePage {
           authorization: "Bearer " + localStorage.getItem("token"),
           "content-type": "application/json",
         },
-        body: JSON.stringify(original),
+        body: JSON.stringify({ ...original, url }),
       });
       if (res.ok) result = await res.json();
     } catch (e) {
@@ -1875,16 +1875,22 @@ export class EditRecipePage {
     }
     loading.dismiss();
 
-    if (!result) {
-      (
-        await this.alertCtrl.create({
-          header: "Granskningen misslyckades",
-          message:
-            "Claude kunde inte granska receptet. Det är hämtat som det står på sidan.",
-          buttons: [{ text: "OK" }],
-        })
-      ).present();
-      return;
+    const empty = !original.ingredients.trim() && !original.instructions.trim();
+    if (
+      !result ||
+      (empty && !result.ingredients?.trim() && !result.instructions?.trim())
+    ) {
+      if (!empty) {
+        (
+          await this.alertCtrl.create({
+            header: "Granskningen misslyckades",
+            message:
+              "Claude kunde inte granska receptet. Det är hämtat som det står på sidan.",
+            buttons: [{ text: "OK" }],
+          })
+        ).present();
+      }
+      return false;
     }
 
     for (const f of fields) {
@@ -1917,6 +1923,7 @@ export class EditRecipePage {
           : [{ text: "OK" }],
       })
     ).present();
+    return true;
   }
 
   isAddImageByUrlModalOpen = false;
