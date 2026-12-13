@@ -28,6 +28,8 @@
   td { padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
   details summary { cursor:pointer; }
   .error { color:#d33; }
+  .spinner { display:inline-block; width:18px; height:18px; border:3px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; vertical-align:middle; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -139,7 +141,7 @@ async function addToMealPlan(s, i, button) {
 
 async function importRecipe(s, i, button) {
   button.disabled = true;
-  $("imported-" + i).textContent = "Importerar och likriktar ingredienserna...";
+  $("imported-" + i).innerHTML = '<span class="spinner"></span>Importerar och likriktar ingredienserna...';
   try {
     const r = await fetch("/veckans/api/import", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ url: s.url }) });
     const data = await r.json();
@@ -153,7 +155,10 @@ async function importRecipe(s, i, button) {
 }
 
 async function upload(file) {
-  $("status").textContent = "Claude läser erbjudandena och jämför med era recept. Det tar en till ett par minuter...";
+  const started = Date.now();
+  const tick = () => { const sec = Math.round((Date.now() - started) / 1000);
+    $("status").innerHTML = `<span class="spinner"></span>Claude läser erbjudandena och jämför med era recept (${sec} s, brukar ta 1-2 minuter)`; };
+  tick(); const timer = setInterval(tick, 1000);
   $("file").disabled = true;
   try {
     const r = await fetch("/veckans/api/analyze", { method: "POST", headers: { ...auth, "content-type": file.type || "application/octet-stream" }, body: file });
@@ -164,6 +169,7 @@ async function upload(file) {
   } catch (e) {
     $("status").innerHTML = `<span class="error">${esc(e.message)}</span>`;
   } finally {
+    clearInterval(timer);
     $("file").disabled = false;
   }
 }
