@@ -7,3 +7,10 @@ ion-item > ion-button.ios[slot="end"] {
   height: 44px;
   margin-block: 0;
 }
+
+// Kategorilistan kan vara längre än skärmen. Ionic (iOS-läge, t.ex. Safari på
+// Mac) räknar ibland inte med hela höjden och låter menyn gå utanför fönstret
+// utan att gå att scrolla. Med en maxhöjd ryms menyn alltid, och listan scrollar.
+ion-popover.move-to-popover {
+  --max-height: 50vh;
+}
