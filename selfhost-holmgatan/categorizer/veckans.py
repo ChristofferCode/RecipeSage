@@ -67,20 +67,28 @@ def image_tiles(data: bytes) -> list[dict]:
     return blocks
 
 
-def ask(system: str, content: list, schema: dict) -> dict:
-    with client.beta.messages.stream(
-        model=MODEL,
-        max_tokens=32000,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
-        system=system,
-        messages=[{"role": "user", "content": content}],
-    ) as stream:
-        response = stream.get_final_message()
+def ask(system: str, content: list, schema: dict, tools: list | None = None) -> dict:
+    messages = [{"role": "user", "content": content}]
+    extra = {"tools": tools} if tools else {}
+    for _ in range(5):  # webbsökning kan pausa svaret (pause_turn); fortsätt då
+        with client.beta.messages.stream(
+            model=MODEL,
+            max_tokens=32000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
+            system=system,
+            messages=messages,
+            **extra,
+        ) as stream:
+            response = stream.get_final_message()
+        if response.stop_reason == "pause_turn":
+            messages = messages + [{"role": "assistant", "content": response.content}]
+            continue
+        break
     if response.stop_reason != "end_turn":
         raise RuntimeError(f"Claude avbröt (stop_reason={response.stop_reason})")
-    return json.loads(next(b.text for b in response.content if b.type == "text"))
+    return json.loads([b.text for b in response.content if b.type == "text"][-1])
 
 
 OFFERS_SCHEMA = {
@@ -115,11 +123,12 @@ SUGGESTIONS_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "recipe_id": {"type": "string"},
+                    "url": {"type": "string"},
                     "title": {"type": "string"},
                     "why": {"type": "string"},
                     "offers_used": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["recipe_id", "title", "why", "offers_used"],
+                "required": ["recipe_id", "url", "title", "why", "offers_used"],
                 "additionalProperties": False,
             },
         },
@@ -168,19 +177,74 @@ def suggest(offers: dict, recipes: list[dict]) -> dict:
         "Föreslå 6-8 rätter ur familjens egna recept där en eller flera huvudingredienser är på erbjudande; "
         "prioritera rätter där erbjudandet är en stor del av rätten (kött, fisk, grönsaker), och sprid ut "
         "proteinerna. Recept utan inlagda ingredienser kan föreslås om titeln visar att de passar. "
-        "Lägg sedan till högst 2 nya idéer som inte finns bland recepten, med recipe_id som tom sträng. "
+        "Lägg sedan till 2-3 nya idéer som inte finns bland recepten, med recipe_id som tom sträng. "
+        "För varje ny idé: sök upp ett riktigt svenskt recept på webben och ange receptsidans adress i 'url' "
+        "(en sida med ett enda recept, inte en lista eller kategori). Titeln ska vara receptets namn på sidan. "
+        "För familjens egna recept är 'url' tom sträng. "
         "'why' är en mening om vilket erbjudande som gör rätten prisvärd just nu. "
         "'offers_used' är erbjudandenas namn exakt som i listan. 'summary' är en eller två meningar om veckan.\n\n"
         "Ingrediensregister (hur familjen skriver varor):\n" + registry
     )
     content = [{"type": "text", "text": "Veckans erbjudanden:\n" + json.dumps(offers, ensure_ascii=False)
                 + "\n\nFamiljens recept:\n" + recipe_text}]
-    result = ask(system, content, SUGGESTIONS_SCHEMA)
+    tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 8,
+              "allowed_domains": RECIPE_SITES, "user_location": {"type": "approximate", "country": "SE"}}]
+    result = ask(system, content, SUGGESTIONS_SCHEMA, tools)
     ids = {r["id"] for r in recipes}
     for s in result["suggestions"]:
         if s["recipe_id"] not in ids:
             s["recipe_id"] = ""
+        if s["recipe_id"]:
+            s["url"] = ""
     return result
+
+
+# Svenska receptsajter som RecipeSage kan importera från (ica.se spärrar servern).
+RECIPE_SITES = ["koket.se", "arla.se", "tasteline.com", "recepten.se", "zeta.nu",
+                "godare.se", "mittkok.expressen.se", "zeinaskitchen.se", "lindahls.se"]
+
+
+def api(method: str, path: str, auth: str, body=None, timeout=90):
+    req = urllib.request.Request(
+        RECIPESAGE_API + path, method=method, headers={"authorization": auth, "content-type": "application/json"},
+        data=json.dumps(body).encode() if body is not None else None)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.load(r)
+    return data["result"]["data"] if "result" in data else data
+
+
+def normalize_ingredients(ingredients: str) -> str:
+    registry = INGREDIENTS_FILE.read_text() if INGREDIENTS_FILE.exists() else ""
+    result = ask(
+        "Du likriktar ingredienslistor för en familjs receptbok. Följ skrivreglerna och använd registrets namn "
+        "exakt. Finns en vara inte i registret, skriv den enligt samma regler. Ändra inte mängderna. Svara med "
+        "hela listan, en ingrediens per rad.\n\n" + registry,
+        [{"type": "text", "text": ingredients}],
+        {"type": "object", "properties": {"ingredients": {"type": "string"}},
+         "required": ["ingredients"], "additionalProperties": False},
+    )
+    return result["ingredients"].strip()
+
+
+def import_recipe(url: str, auth: str) -> str:
+    from urllib.parse import quote, urlparse
+    clip = api("GET", "clip?url=" + quote(url, safe=""), auth)
+    if not clip.get("title") or not clip.get("ingredients"):
+        raise ValueError("Receptet gick inte att läsa från sidan.")
+    image_ids = []
+    if clip.get("imageURL"):
+        try:
+            image_ids = [api("POST", "trpc/images.createRecipeImageFromUrl", auth, {"url": clip["imageURL"]})["id"]]
+        except Exception as e:
+            print("Bildfel:", repr(e))
+    recipe = {
+        "title": clip["title"][:254], "description": clip.get("description") or "", "yield": clip.get("yield") or "",
+        "activeTime": clip.get("activeTime") or "", "totalTime": clip.get("totalTime") or "",
+        "source": urlparse(url).hostname.removeprefix("www."), "url": url, "notes": clip.get("notes") or "",
+        "ingredients": normalize_ingredients(clip["ingredients"]), "instructions": clip.get("instructions") or "",
+        "rating": None, "folder": "main", "labelIds": [], "imageIds": image_ids,
+    }
+    return api("POST", "trpc/recipes.createRecipe", auth, recipe)["id"]
 
 
 def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, bytes, str]:
@@ -217,5 +281,22 @@ def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, b
             return 500, json.dumps({"error": "Något gick fel när Claude läste erbjudandena."}).encode(), "application/json"
         finally:
             busy.release()
+
+    if method == "POST" and path == "/veckans/api/import":
+        req = json.loads(body or b"{}")
+        try:
+            new_id = import_recipe(str(req["url"]), headers["authorization"])
+        except ValueError as e:
+            return 400, json.dumps({"error": str(e)}).encode(), "application/json"
+        except Exception as e:
+            print("Importfel:", repr(e))
+            return 500, json.dumps({"error": "Importen misslyckades. Öppna länken och importera receptet för hand."}).encode(), "application/json"
+        if RESULT_FILE.exists():
+            latest = json.loads(RESULT_FILE.read_text())
+            for s in latest.get("suggestions", []):
+                if s.get("url") == req["url"]:
+                    s["recipe_id"] = new_id
+            RESULT_FILE.write_text(json.dumps(latest, ensure_ascii=False, indent=1))
+        return 200, json.dumps({"id": new_id}).encode(), "application/json"
 
     return 404, b"{}", "application/json"

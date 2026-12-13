@@ -18,7 +18,7 @@
   .card h3 { margin:0 0 4px; font-size:1.05rem; }
   .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .tag { border:1px solid var(--line); border-radius:999px; padding:1px 10px; font-size:.85rem; }
-  button, select, label.upload { font:inherit; border-radius:8px; border:1px solid var(--line); padding:8px 14px; background:var(--card); color:var(--fg); cursor:pointer; }
+  button, select, input[type=date], label.upload { font:inherit; border-radius:8px; border:1px solid var(--line); padding:8px 14px; background:var(--card); color:var(--fg); cursor:pointer; }
   button.primary, label.upload { background:var(--accent); color:#fff; border-color:var(--accent); }
   button:disabled { opacity:.5; cursor:default; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
@@ -41,7 +41,7 @@
 
   <div id="app" hidden>
     <div id="drop">
-      <p>Ladda upp en skärmbild av butikens erbjudandesida, eller reklambladet som PDF.<br>
+      <p>Klistra in en skärmbild av butikens erbjudandesida (Cmd+V / Ctrl+V), eller ladda upp en bild eller PDF.<br>
       <span class="muted">Tips: välj bara matkategorierna på ica.se innan du tar skärmbilden.</span></p>
       <label class="upload">Välj fil<input id="file" type="file" accept="image/*,application/pdf" hidden></label>
       <p id="status" class="muted"></p>
@@ -55,7 +55,7 @@
 const token = localStorage.getItem("token");
 const $ = (id) => document.getElementById(id);
 const auth = { authorization: "Bearer " + token };
-let lists = [];
+let mealPlans = [];
 let recipes = {};
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
@@ -72,20 +72,43 @@ async function trpcPost(name, input) {
   return (await r.json()).result.data;
 }
 
+const MEALS = [["dinner", "Middag"], ["lunch", "Lunch"], ["breakfast", "Frukost"], ["snacks", "Mellanmål"], ["other", "Annat"]];
+
+function tomorrow() {
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  return d.toLocaleDateString("sv-SE");
+}
+
+function mealPlanControls(i) {
+  const plans = mealPlans.map((m) => `<option value="${m.id}">${esc(m.title)}</option>`).join("");
+  if (!plans) return '<p class="muted">Skapa en måltidsplan i RecipeSage först.</p>';
+  return `<div class="row">
+    <select id="plan-${i}">${plans}</select>
+    <input id="date-${i}" type="date" value="${tomorrow()}">
+    <select id="meal-${i}">${MEALS.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
+    <button class="primary" data-plan="${i}">Lägg i måltidsplan</button>
+    <span id="added-${i}" class="muted"></span>
+  </div>`;
+}
+
 function render(data) {
   if (!data) { $("result").innerHTML = '<p class="muted">Ingen analys än.</p>'; return; }
-  const listOptions = lists.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("");
-  const cards = data.suggestions.map((s, i) => `
+  current = data;
+  const cards = data.suggestions.map((s, i) => {
+    const own = !!s.recipe_id;
+    const title = own ? `<a href="/app/recipe/${s.recipe_id}">${esc(s.title)}</a>` : esc(s.title);
+    const source = s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">Läs receptet</a>` : "";
+    return `
     <div class="card">
-      <h3>${s.recipe_id ? `<a href="/app/recipe/${s.recipe_id}">${esc(s.title)}</a>` : esc(s.title) + ' <span class="muted">(ny idé)</span>'}</h3>
+      <h3>${title}${s.url && !own ? ' <span class="muted">(ny idé)</span>' : ""}</h3>
       <div>${esc(s.why)}</div>
       <div class="tags">${s.offers_used.map((o) => `<span class="tag">${esc(o)}</span>`).join("")}</div>
-      ${s.recipe_id ? `<div class="row">
-        <select id="list-${i}">${listOptions}</select>
-        <button class="primary" data-i="${i}">Lägg på inköpslistan</button>
-        <span id="added-${i}" class="muted"></span>
-      </div>` : ""}
-    </div>`).join("");
+      ${s.url && !own ? `<div class="row">${source}
+        <button data-import="${i}">Importera till receptboken</button>
+        <span id="imported-${i}" class="muted"></span></div>` : (source ? `<div class="row">${source}</div>` : "")}
+      ${own ? mealPlanControls(i) : (s.url ? "" : '<p class="muted">Ingen länk hittades för den här idén.</p>')}
+    </div>`;
+  }).join("");
   const offers = data.offers.map((o) => `<tr><td>${esc(o.name)}</td><td>${esc(o.price)}</td><td class="muted">${esc(o.details)}</td></tr>`).join("");
   $("result").innerHTML = `
     <h2>Förslag</h2>
@@ -94,22 +117,37 @@ function render(data) {
     ${cards}
     <h2>Erbjudanden (${data.offers.length})</h2>
     <details><summary>Visa alla matvaror som Claude hittade</summary><table>${offers}</table></details>`;
-  document.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => addToList(data.suggestions[b.dataset.i], b.dataset.i, b)));
+  document.querySelectorAll("button[data-plan]").forEach((b) => b.addEventListener("click", () => addToMealPlan(data.suggestions[b.dataset.plan], b.dataset.plan, b)));
+  document.querySelectorAll("button[data-import]").forEach((b) => b.addEventListener("click", () => importRecipe(data.suggestions[b.dataset.import], b.dataset.import, b)));
 }
 
-async function addToList(s, i, button) {
+let current = null;
+
+async function addToMealPlan(s, i, button) {
   button.disabled = true;
   try {
-    if (!recipes[s.recipe_id]) recipes[s.recipe_id] = await trpcGet("recipes.getRecipe", { id: s.recipe_id });
-    const lines = (recipes[s.recipe_id].ingredients || "").split("\n").map((l) => l.trim()).filter((l) => l && !/^\[.*\]$/.test(l));
-    if (!lines.length) { $("added-" + i).textContent = "Receptet har inga ingredienser."; return; }
-    await trpcPost("shoppingLists.createShoppingListItems", {
-      shoppingListId: $("list-" + i).value,
-      items: lines.map((title) => ({ title, recipeId: s.recipe_id })),
+    await trpcPost("mealPlans.createMealPlanItems", {
+      mealPlanId: $("plan-" + i).value,
+      items: [{ title: s.title, recipeId: s.recipe_id, scheduledDate: $("date-" + i).value, meal: $("meal-" + i).value }],
     });
-    $("added-" + i).textContent = `${lines.length} varor tillagda.`;
+    $("added-" + i).textContent = "Tillagd.";
   } catch (e) {
     $("added-" + i).innerHTML = `<span class="error">Det gick inte: ${esc(e.message)}</span>`;
+  }
+  button.disabled = false;
+}
+
+async function importRecipe(s, i, button) {
+  button.disabled = true;
+  $("imported-" + i).textContent = "Importerar och likriktar ingredienserna...";
+  try {
+    const r = await fetch("/veckans/api/import", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ url: s.url }) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    s.recipe_id = data.id;
+    render(current);
+  } catch (e) {
+    $("imported-" + i).innerHTML = `<span class="error">${esc(e.message)}</span>`;
     button.disabled = false;
   }
 }
@@ -135,9 +173,13 @@ async function init() {
   const r = await fetch("/veckans/api/latest", { headers: auth });
   if (r.status === 401) { $("login").hidden = false; return; }
   $("app").hidden = false;
-  try { lists = await trpcGet("shoppingLists.getShoppingLists"); } catch (e) { console.error(e); }
+  try { mealPlans = await trpcGet("mealPlans.getMealPlans"); } catch (e) { console.error(e); }
   render(await r.json());
   $("file").addEventListener("change", (e) => e.target.files[0] && upload(e.target.files[0]));
+  document.addEventListener("paste", (e) => {
+    const item = [...(e.clipboardData?.items || [])].find((it) => it.type.startsWith("image/") || it.type === "application/pdf");
+    if (item) { e.preventDefault(); upload(item.getAsFile()); }
+  });
   const drop = $("drop");
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
