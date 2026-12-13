@@ -9,6 +9,8 @@ export interface NavPage {
   title: string;
   icon: string;
   url: string;
+  /** Holmgatan: länk utanför Angular-appen (vanlig href) */
+  external?: boolean;
 }
 
 @Injectable({
@@ -139,6 +141,17 @@ export class NavListService {
           title: newrecipe,
           icon: "add-outline",
           url: RouteMap.EditRecipePage.getPath("new"),
+        },
+      ],
+      [
+        true,
+        {
+          // Holmgatan: egen sida, se selfhost-holmgatan/categorizer/veckans.html
+          id: "veckans",
+          title: "Veckans förslag",
+          icon: "sparkles-outline",
+          url: "/veckans/",
+          external: true,
         },
       ],
       [

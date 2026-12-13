@@ -42,6 +42,12 @@
         <ion-list>
           @for (p of navList; track p) {
             <ion-menu-toggle auto-hide="false">
+              @if (p.external) {
+                <ion-item [href]="p.url">
+                  <ion-icon slot="start" [name]="p.icon"></ion-icon>
+                  <ion-label class="ion-text-wrap">{{ p.title }}</ion-label>
+                </ion-item>
+              } @else {
               <ion-item
                 [routerDirection]="'root'"
                 [routerLink]="[p.url]"
@@ -55,6 +61,7 @@
                   <ion-badge>{{ peopleBadgeCount }}</ion-badge>
                 }
               </ion-item>
+              }
             </ion-menu-toggle>
           }
         </ion-list>

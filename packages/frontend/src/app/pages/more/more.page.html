@@ -9,6 +9,12 @@
     <ion-list inset="true">
       <ion-item-group>
         @for (p of navList; track p.id) {
+          @if (p.external) {
+          <ion-item [href]="p.url" detail>
+            <ion-icon slot="start" [name]="p.icon"></ion-icon>
+            <ion-label class="ion-text-wrap">{{ p.title }}</ion-label>
+          </ion-item>
+          } @else {
           <ion-item
             [routerDirection]="'forward'"
             [routerLink]="[p.url]"
@@ -23,6 +29,7 @@
               <ion-badge slot="end">{{ moreTabBadgeCount() }}</ion-badge>
             }
           </ion-item>
+          }
         }
       </ion-item-group>
     </ion-list>
