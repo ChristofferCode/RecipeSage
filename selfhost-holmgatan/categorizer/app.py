@@ -131,24 +131,31 @@ def categorize(items: list[str]) -> list[str]:
     return [manual.get(k) or cache.get(k, "uncategorized") for k in keys]
 
 
+from veckans import handle_veckans  # noqa: E402
+
+
 class Handler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        if self.path.rstrip("/") != "/categorize":
-            self.send_error(404)
-            return
-        body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
-        items = [str(i) for i in body.get("items", [])]
-        out = json.dumps({"results": [{"category": c} for c in categorize(items)]}).encode()
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(out)))
+    def _send(self, code: int, body: bytes, ctype: str = "application/json"):
+        self.send_response(code)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(body)))
         self.end_headers()
-        self.wfile.write(out)
+        self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length", 0))
+        if self.path.startswith("/veckans/"):
+            return self._send(*handle_veckans("POST", self.path, self.headers, self.rfile.read(length)))
+        if self.path.rstrip("/") != "/categorize":
+            return self._send(404, b"{}")
+        body = json.loads(self.rfile.read(length) or b"{}")
+        items = [str(i) for i in body.get("items", [])]
+        self._send(200, json.dumps({"results": [{"category": c} for c in categorize(items)]}).encode())
 
     def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"ok")
+        if self.path.startswith("/veckans"):
+            return self._send(*handle_veckans("GET", self.path, self.headers, b""))
+        self._send(200, b"ok", "text/plain")
 
 
 if __name__ == "__main__":

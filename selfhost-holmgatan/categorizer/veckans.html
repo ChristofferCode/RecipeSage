@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veckans förslag</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1b; --muted:#666; --card:#f4f4f5; --line:#ddd; --accent:#2e7d4f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#eee; --muted:#9a9a9a; --card:#1f1f1f; --line:#333; --accent:#5cc28a; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  a { color:var(--accent); }
+  h1 { font-size:1.5rem; margin:8px 0; }
+  h2 { font-size:1.1rem; margin:24px 0 8px; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .card { background:var(--card); border-radius:12px; padding:14px 16px; margin:10px 0; }
+  .card h3 { margin:0 0 4px; font-size:1.05rem; }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .tag { border:1px solid var(--line); border-radius:999px; padding:1px 10px; font-size:.85rem; }
+  button, select, label.upload { font:inherit; border-radius:8px; border:1px solid var(--line); padding:8px 14px; background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary, label.upload { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:20px; text-align:center; }
+  #drop.over { border-color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; }
+  td { padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  details summary { cursor:pointer; }
+  .error { color:#d33; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Veckans förslag</h1>
+    <a href="/app/">Till RecipeSage</a>
+  </header>
+
+  <div id="login" hidden class="card">Du behöver vara inloggad. <a href="/app/">Logga in i RecipeSage</a> och kom sedan tillbaka hit.</div>
+
+  <div id="app" hidden>
+    <div id="drop">
+      <p>Ladda upp en skärmbild av butikens erbjudandesida, eller reklambladet som PDF.<br>
+      <span class="muted">Tips: välj bara matkategorierna på ica.se innan du tar skärmbilden.</span></p>
+      <label class="upload">Välj fil<input id="file" type="file" accept="image/*,application/pdf" hidden></label>
+      <p id="status" class="muted"></p>
+    </div>
+
+    <div id="result"></div>
+  </div>
+</main>
+
+<script>
+const token = localStorage.getItem("token");
+const $ = (id) => document.getElementById(id);
+const auth = { authorization: "Bearer " + token };
+let lists = [];
+let recipes = {};
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+async function trpcGet(name, input) {
+  const q = input ? "?input=" + encodeURIComponent(JSON.stringify(input)) : "";
+  const r = await fetch("/api/trpc/" + name + q, { headers: auth });
+  if (!r.ok) throw new Error(name + ": " + r.status);
+  return (await r.json()).result.data;
+}
+async function trpcPost(name, input) {
+  const r = await fetch("/api/trpc/" + name, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(input) });
+  if (!r.ok) throw new Error(name + ": " + r.status);
+  return (await r.json()).result.data;
+}
+
+function render(data) {
+  if (!data) { $("result").innerHTML = '<p class="muted">Ingen analys än.</p>'; return; }
+  const listOptions = lists.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join("");
+  const cards = data.suggestions.map((s, i) => `
+    <div class="card">
+      <h3>${s.recipe_id ? `<a href="/app/recipe/${s.recipe_id}">${esc(s.title)}</a>` : esc(s.title) + ' <span class="muted">(ny idé)</span>'}</h3>
+      <div>${esc(s.why)}</div>
+      <div class="tags">${s.offers_used.map((o) => `<span class="tag">${esc(o)}</span>`).join("")}</div>
+      ${s.recipe_id ? `<div class="row">
+        <select id="list-${i}">${listOptions}</select>
+        <button class="primary" data-i="${i}">Lägg på inköpslistan</button>
+        <span id="added-${i}" class="muted"></span>
+      </div>` : ""}
+    </div>`).join("");
+  const offers = data.offers.map((o) => `<tr><td>${esc(o.name)}</td><td>${esc(o.price)}</td><td class="muted">${esc(o.details)}</td></tr>`).join("");
+  $("result").innerHTML = `
+    <h2>Förslag</h2>
+    <p class="muted">Analyserad ${esc(data.created)}${data.valid ? " · gäller " + esc(data.valid) : ""}</p>
+    <p>${esc(data.summary)}</p>
+    ${cards}
+    <h2>Erbjudanden (${data.offers.length})</h2>
+    <details><summary>Visa alla matvaror som Claude hittade</summary><table>${offers}</table></details>`;
+  document.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => addToList(data.suggestions[b.dataset.i], b.dataset.i, b)));
+}
+
+async function addToList(s, i, button) {
+  button.disabled = true;
+  try {
+    if (!recipes[s.recipe_id]) recipes[s.recipe_id] = await trpcGet("recipes.getRecipe", { id: s.recipe_id });
+    const lines = (recipes[s.recipe_id].ingredients || "").split("\n").map((l) => l.trim()).filter((l) => l && !/^\[.*\]$/.test(l));
+    if (!lines.length) { $("added-" + i).textContent = "Receptet har inga ingredienser."; return; }
+    await trpcPost("shoppingLists.createShoppingListItems", {
+      shoppingListId: $("list-" + i).value,
+      items: lines.map((title) => ({ title, recipeId: s.recipe_id })),
+    });
+    $("added-" + i).textContent = `${lines.length} varor tillagda.`;
+  } catch (e) {
+    $("added-" + i).innerHTML = `<span class="error">Det gick inte: ${esc(e.message)}</span>`;
+    button.disabled = false;
+  }
+}
+
+async function upload(file) {
+  $("status").textContent = "Claude läser erbjudandena och jämför med era recept. Det tar en till ett par minuter...";
+  $("file").disabled = true;
+  try {
+    const r = await fetch("/veckans/api/analyze", { method: "POST", headers: { ...auth, "content-type": file.type || "application/octet-stream" }, body: file });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    $("status").textContent = "";
+    render(data);
+  } catch (e) {
+    $("status").innerHTML = `<span class="error">${esc(e.message)}</span>`;
+  } finally {
+    $("file").disabled = false;
+  }
+}
+
+async function init() {
+  if (!token) { $("login").hidden = false; return; }
+  const r = await fetch("/veckans/api/latest", { headers: auth });
+  if (r.status === 401) { $("login").hidden = false; return; }
+  $("app").hidden = false;
+  try { lists = await trpcGet("shoppingLists.getShoppingLists"); } catch (e) { console.error(e); }
+  render(await r.json());
+  $("file").addEventListener("change", (e) => e.target.files[0] && upload(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
+}
+init();
+</script>
+</body>
+</html>
