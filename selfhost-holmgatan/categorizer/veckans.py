@@ -213,17 +213,37 @@ def api(method: str, path: str, auth: str, body=None, timeout=90):
     return data["result"]["data"] if "result" in data else data
 
 
-def normalize_ingredients(ingredients: str) -> str:
+REVIEW_FIELDS = ["title", "description", "yield", "activeTime", "totalTime", "ingredients", "instructions", "notes"]
+
+
+def review_recipe(recipe: dict) -> dict:
+    """Granska ett hämtat recept: likrikta ingredienserna och rätta uppenbara fel.
+    Svarar med fälten (ändrade eller inte) och en lista över ändringarna."""
     registry = INGREDIENTS_FILE.read_text() if INGREDIENTS_FILE.exists() else ""
+    original = {f: (recipe.get(f) or "") for f in REVIEW_FIELDS}
     result = ask(
-        "Du likriktar ingredienslistor för en familjs receptbok. Följ skrivreglerna och använd registrets namn "
-        "exakt. Finns en vara inte i registret, skriv den enligt samma regler. Ändra inte mängderna. Svara med "
-        "hela listan, en ingrediens per rad.\n\n" + registry,
-        [{"type": "text", "text": ingredients}],
-        {"type": "object", "properties": {"ingredients": {"type": "string"}},
-         "required": ["ingredients"], "additionalProperties": False},
+        "Du granskar recept som en familj just har hämtat från en webbsida till sin receptbok (RecipeSage). "
+        "Gör två saker:\n"
+        "1. Likrikta ingredienslistan: följ skrivreglerna och använd registrets namn exakt. Finns en vara inte i "
+        "registret, skriv den enligt samma regler. En ingrediens per rad. Rubrikrader (t.ex. 'Sås') får stå kvar "
+        "som egna rader.\n"
+        "2. Rätta uppenbara fel från hämtningen: skräptext (reklam, 'Skriv ut', betyg, kommentarer, länktexter), "
+        "dubblerade rader, trasiga tecken, ihopslagna eller avhuggna rader, steg i fel fält, mängder som blivit "
+        "fel (t.ex. '1 00 g'), och ingredienser som instruktionerna använder men som saknas i listan om mängden "
+        "framgår av texten. Behåll receptets språk och stil, skriv inte om det i onödan och hitta inte på "
+        "mängder. Instruktionerna: ett steg per rad.\n"
+        "Svara med alla fälten, ändrade eller inte. I changes listar du varje ändring på svenska, kort och "
+        "konkret (t.ex. 'Bytte \"vetemjöl special\" mot \"vetemjöl\"', 'Tog bort reklamtext ur instruktionerna'). "
+        "Slå ihop många likartade namnbyten till en rad med exempel. Tom lista om inget behövde ändras.\n\n"
+        + registry,
+        [{"type": "text", "text": json.dumps(original, ensure_ascii=False)}],
+        {"type": "object", "properties": {
+            **{f: {"type": "string"} for f in REVIEW_FIELDS},
+            "changes": {"type": "array", "items": {"type": "string"}}},
+         "required": REVIEW_FIELDS + ["changes"], "additionalProperties": False},
     )
-    return result["ingredients"].strip()
+    result["title"] = result["title"][:254]
+    return result
 
 
 def import_recipe(url: str, auth: str) -> str:
@@ -241,10 +261,13 @@ def import_recipe(url: str, auth: str) -> str:
         "title": clip["title"][:254], "description": clip.get("description") or "", "yield": clip.get("yield") or "",
         "activeTime": clip.get("activeTime") or "", "totalTime": clip.get("totalTime") or "",
         "source": urlparse(url).hostname.removeprefix("www."), "url": url, "notes": clip.get("notes") or "",
-        "ingredients": normalize_ingredients(clip["ingredients"]), "instructions": clip.get("instructions") or "",
+        "ingredients": clip["ingredients"], "instructions": clip.get("instructions") or "",
         "rating": None, "folder": "main", "labelIds": [], "imageIds": image_ids,
     }
-    return api("POST", "trpc/recipes.createRecipe", auth, recipe)["id"]
+    reviewed = review_recipe(recipe)
+    changes = reviewed.pop("changes")
+    recipe.update(reviewed)
+    return api("POST", "trpc/recipes.createRecipe", auth, recipe)["id"], changes
 
 
 def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, bytes, str]:
@@ -285,7 +308,7 @@ def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, b
     if method == "POST" and path == "/veckans/api/import":
         req = json.loads(body or b"{}")
         try:
-            new_id = import_recipe(str(req["url"]), headers["authorization"])
+            new_id, changes = import_recipe(str(req["url"]), headers["authorization"])
         except ValueError as e:
             return 400, json.dumps({"error": str(e)}).encode(), "application/json"
         except Exception as e:
@@ -297,6 +320,14 @@ def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, b
                 if s.get("url") == req["url"]:
                     s["recipe_id"] = new_id
             RESULT_FILE.write_text(json.dumps(latest, ensure_ascii=False, indent=1))
-        return 200, json.dumps({"id": new_id}).encode(), "application/json"
+        return 200, json.dumps({"id": new_id, "changes": changes}, ensure_ascii=False).encode(), "application/json"
+
+    if method == "POST" and path == "/veckans/api/review":
+        try:
+            result = review_recipe(json.loads(body or b"{}"))
+        except Exception as e:
+            print("Granskningsfel:", repr(e))
+            return 500, json.dumps({"error": "Claude kunde inte granska receptet."}).encode(), "application/json"
+        return 200, json.dumps(result, ensure_ascii=False).encode(), "application/json"
 
     return 404, b"{}", "application/json"

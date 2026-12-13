@@ -108,6 +108,7 @@ function render(data) {
       ${s.url && !own ? `<div class="row">${source}
         <button data-import="${i}">Importera till receptboken</button>
         <span id="imported-${i}" class="muted"></span></div>` : (source ? `<div class="row">${source}</div>` : "")}
+      ${s.changes && s.changes.length ? `<div class="muted">Claude ändrade vid importen: ${s.changes.map(esc).join("; ")}</div>` : ""}
       ${own ? mealPlanControls(i) : (s.url ? "" : '<p class="muted">Ingen länk hittades för den här idén.</p>')}
     </div>`;
   }).join("");
@@ -141,12 +142,13 @@ async function addToMealPlan(s, i, button) {
 
 async function importRecipe(s, i, button) {
   button.disabled = true;
-  $("imported-" + i).innerHTML = '<span class="spinner"></span>Importerar och likriktar ingredienserna...';
+  $("imported-" + i).innerHTML = '<span class="spinner"></span>Importerar och granskar receptet...';
   try {
     const r = await fetch("/veckans/api/import", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ url: s.url }) });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || r.status);
     s.recipe_id = data.id;
+    s.changes = data.changes || [];
     render(current);
   } catch (e) {
     $("imported-" + i).innerHTML = `<span class="error">${esc(e.message)}</span>`;

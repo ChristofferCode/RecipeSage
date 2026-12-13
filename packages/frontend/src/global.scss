@@ -284,3 +284,11 @@ ion-fab[vertical="top"] {
   unicode-bidi: plaintext;
   text-align: start;
 }
+
+/* Holmgatan: lista över Claudes ändringar i ett hämtat recept */
+.holmgatan-review-alert .alert-message {
+  white-space: pre-line;
+  text-align: left;
+  max-height: 50vh;
+  overflow-y: auto;
+}

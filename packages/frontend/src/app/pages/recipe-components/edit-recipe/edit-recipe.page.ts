@@ -1829,6 +1829,94 @@ export class EditRecipePage {
     }
 
     loading.dismiss();
+
+    if (this.recipe.ingredients?.trim() || this.recipe.instructions?.trim()) {
+      await this.holmgatanReviewRecipe();
+    }
+  }
+
+  /**
+   * Holmgatan: låt Claude likrikta ingredienserna och rätta uppenbara fel i ett
+   * hämtat recept, och visa vad som ändrades. Receptet är inte sparat än, så
+   * användaren kan ångra eller redigera innan det sparas.
+   */
+  async holmgatanReviewRecipe() {
+    const fields = [
+      "title",
+      "description",
+      "yield",
+      "activeTime",
+      "totalTime",
+      "ingredients",
+      "instructions",
+      "notes",
+    ] as const;
+    const original: Record<string, string> = {};
+    for (const f of fields) original[f] = this.recipe[f] || "";
+
+    const loading = await this.loadingCtrl.create({
+      message: "Claude granskar receptet och likriktar ingredienserna...",
+    });
+    await loading.present();
+
+    let result: (Record<string, string> & { changes: string[] }) | undefined;
+    try {
+      const res = await fetch("/veckans/api/review", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + localStorage.getItem("token"),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(original),
+      });
+      if (res.ok) result = await res.json();
+    } catch (e) {
+      console.error(e);
+    }
+    loading.dismiss();
+
+    if (!result) {
+      (
+        await this.alertCtrl.create({
+          header: "Granskningen misslyckades",
+          message:
+            "Claude kunde inte granska receptet. Det är hämtat som det står på sidan.",
+          buttons: [{ text: "OK" }],
+        })
+      ).present();
+      return;
+    }
+
+    for (const f of fields) {
+      if (typeof result[f] === "string") this.recipe[f] = result[f];
+    }
+    this.markAsDirty();
+
+    const changes = result.changes || [];
+    (
+      await this.alertCtrl.create({
+        header: changes.length
+          ? "Claude har ändrat receptet"
+          : "Claude har granskat receptet",
+        message: changes.length
+          ? changes.map((c) => "• " + c).join("\n") +
+            "\n\nKontrollera gärna innan du sparar."
+          : "Inget behövde ändras.",
+        cssClass: "holmgatan-review-alert",
+        buttons: changes.length
+          ? [
+              {
+                text: "Ångra ändringarna",
+                role: "cancel",
+                handler: () => {
+                  for (const f of fields) this.recipe[f] = original[f];
+                },
+              },
+              { text: "Behåll" },
+            ]
+          : [{ text: "OK" }],
+      })
+    ).present();
   }
 
   isAddImageByUrlModalOpen = false;
