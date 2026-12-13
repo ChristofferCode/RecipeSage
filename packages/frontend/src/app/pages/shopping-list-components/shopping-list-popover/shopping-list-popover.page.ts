@@ -107,6 +107,7 @@ export class ShoppingListPopoverPage {
   })
   isOwner!: boolean;
   @Input() setReference?: (reference: string) => void;
+  @Input() defaultCategoryOrder?: string;
 
   preferences = this.preferencesService.preferences;
   preferenceKeys = ShoppingListPreferenceKey;
@@ -280,6 +281,7 @@ export class ShoppingListPopoverPage {
         shoppingListId: this.shoppingListId,
         categoryOrder:
           this.shoppingList.categoryOrder ||
+          this.defaultCategoryOrder ||
           HOLMGATAN_STORE_SECTIONS.join("\n"),
       },
     });

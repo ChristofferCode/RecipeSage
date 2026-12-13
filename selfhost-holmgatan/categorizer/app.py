@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import anthropic
+import psycopg
 
 HERE = Path(__file__).parent
 SECTIONS = [s.strip() for s in (HERE / "sektioner.txt").read_text().splitlines() if s.strip()]
@@ -19,6 +20,7 @@ INGREDIENTS_FILE = Path(os.environ.get("INGREDIENTS_FILE", "/config/ingredienser
 CACHE_FILE = Path(os.environ.get("CACHE_FILE", "/data/cache.json"))
 MODEL = os.environ.get("CATEGORIZER_MODEL", "claude-opus-5-5")
 STORE = os.environ.get("STORE_NAME", "ICA Maxi")
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
 client = anthropic.Anthropic()
 lock = threading.Lock()
@@ -39,10 +41,9 @@ def key(item: str) -> str:
 def system_prompt() -> str:
     text = (
         f"Du sorterar varor på en svensk inköpslista efter avdelning i butiken {STORE}.\n"
-        "Välj för varje vara den avdelning där den normalt står i en stor svensk ICA-butik. "
-        "Tänk på var varan faktiskt säljs: ingefära, chili och färska örter är frukt & grönt; "
-        "sesamolja och vinäger är oljor, vinäger & såser; soja, kokosmjölk, tortillas och currypasta är världens mat; "
-        "torkade kryddor är kryddor; vatten från kranen och annat som inte köps väljer du 'uncategorized'.\n\n"
+        "Om varan (eller ett av dess andra skrivsätt) finns i hushållets ingrediensregister nedan, "
+        "välj registrets kategori. Annars väljer du den avdelning där varan normalt står i en stor svensk ICA-butik. "
+        "Använd 'uncategorized' bara när ingen avdelning passar alls.\n\n"
         "Avdelningar:\n" + "\n".join(f"- {s}" for s in SECTIONS)
     )
     if INGREDIENTS_FILE.exists():
@@ -91,9 +92,30 @@ def ask_claude(items: list[str]) -> list[str]:
     return [by_index.get(i, "uncategorized") for i in range(len(items))]
 
 
+def manual_choices() -> dict[str, str]:
+    """Avdelningar som någon har valt för hand i en inköpslista (senaste valet vinner).
+
+    RecipeSage sparar automatiska kategorier som "::namn" och manuella som "namn".
+    """
+    if not DATABASE_URL:
+        return {}
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:
+            rows = conn.execute(
+                'select title, "categoryTitle" from "ShoppingListItems" '
+                'where "categoryTitle" is not null and "categoryTitle" not like \'::%\' '
+                'order by "updatedAt"'
+            ).fetchall()
+        return {key(title): category for title, category in rows}
+    except Exception as e:
+        print("Databasfel:", repr(e))
+        return {}
+
+
 def categorize(items: list[str]) -> list[str]:
     keys = [key(i) for i in items]
-    missing = sorted({k for k in keys if k not in cache})
+    manual = manual_choices()
+    missing = sorted({k for k in keys if k not in cache and k not in manual})
     if missing:
         try:
             for k, section in zip(missing, ask_claude(missing)):
@@ -106,7 +128,7 @@ def categorize(items: list[str]) -> list[str]:
                 tmp.replace(CACHE_FILE)
         except Exception as e:  # RecipeSage ska inte krascha om Claude inte svarar
             print("Claude-fel:", repr(e))
-    return [cache.get(k, "uncategorized") for k in keys]
+    return [manual.get(k) or cache.get(k, "uncategorized") for k in keys]
 
 
 class Handler(BaseHTTPRequestHandler):

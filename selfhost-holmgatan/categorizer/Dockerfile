@@ -1,5 +1,5 @@
 FROM python:3.13-slim
-RUN pip install --no-cache-dir anthropic
+RUN pip install --no-cache-dir anthropic "psycopg[binary]"
 WORKDIR /app
 COPY app.py sektioner.txt ./
 USER 1000:1000

@@ -1,19 +1,21 @@
 Frukt & grönt
-Bröd & bageri
+Bröd
 Kött & fågel
-Chark & pålägg
+Chark
 Fisk & skaldjur
-Färdigmat & vegetariskt
+Färdigmat
 Ost
 Mejeri & ägg
 Pasta, ris & gryn
-Konserver & buljong
+Konserver
+Fond & buljong
 Världens mat
-Oljor, vinäger & såser
+Såser & smaksättare
+Olja & vinäger
 Kryddor
 Bakning
-Frukost & sylt
-Snacks & godis
+Nötter, frön & torkad frukt
 Dryck
 Fryst
 Hushåll & hygien
+Övrigt

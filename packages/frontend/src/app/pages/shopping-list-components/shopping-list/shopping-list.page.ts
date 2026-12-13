@@ -158,6 +158,18 @@ export class ShoppingListPage {
       .sort((a, b) => a.title.localeCompare(b.title)),
   );
 
+  // Holmgatan: listor utan egen kategoriordning använder den ordning som senast
+  // sparades i någon annan lista, annars butikens standardordning.
+  defaultCategoryOrder = computed<string>(() => {
+    const latest = (this.shoppingListsQuery.value() || [])
+      .filter((list) => list.categoryOrder)
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      )[0];
+    return latest?.categoryOrder || HOLMGATAN_STORE_SECTIONS.join("\n");
+  });
+
   items: ShoppingListItemSummary[] = [];
   completedItems: ShoppingListItemSummary[] = [];
   groupTitles: string[] = [];
@@ -191,7 +203,10 @@ export class ShoppingListPage {
       const shoppingList = this.shoppingList();
       const shoppingListItems = this.shoppingListItems();
       if (!shoppingList || !shoppingListItems) return;
-      this.processList(shoppingListItems, shoppingList.categoryOrder);
+      this.processList(
+        shoppingListItems,
+        shoppingList.categoryOrder || this.defaultCategoryOrder(),
+      );
       void this.translate
         .get("generic.labeledPageTitle", { title: shoppingList.title })
         .toPromise()
@@ -268,7 +283,7 @@ export class ShoppingListPage {
       items,
       this.preferences[ShoppingListPreferenceKey.SortBy],
       this.parseCategoryTitle("::uncategorized"),
-      categoryOrder || HOLMGATAN_STORE_SECTIONS.join("\n"),
+      categoryOrder,
     );
 
     this.items = sortedItems;
@@ -670,6 +685,7 @@ export class ShoppingListPage {
       componentProps: {
         shoppingListId: this.shoppingListId,
         shoppingList,
+        defaultCategoryOrder: this.defaultCategoryOrder(),
         shoppingListItems: this.shoppingListItems(),
         isOwner: this.me()?.id === shoppingList.user.id,
         setReference: (reference: string) => {
@@ -687,7 +703,10 @@ export class ShoppingListPage {
     if (data.reprocessOnly) {
       const shoppingListItems = this.shoppingListItems();
       if (shoppingListItems) {
-        this.processList(shoppingListItems, shoppingList.categoryOrder);
+        this.processList(
+          shoppingListItems,
+          shoppingList.categoryOrder || this.defaultCategoryOrder(),
+        );
       }
       return;
     }
@@ -708,8 +727,7 @@ export class ShoppingListPage {
       if (HOLMGATAN_LEGACY_CATEGORY_MAP[i18nKey])
         return HOLMGATAN_LEGACY_CATEGORY_MAP[i18nKey];
       const i18nStr = categoryTitlesToi18n[i18nKey];
-      if (!i18nStr)
-        return this.translate.instant(categoryTitlesToi18n.uncategorized);
+      if (!i18nStr) return i18nKey;
 
       return this.translate.instant(i18nStr);
     }
