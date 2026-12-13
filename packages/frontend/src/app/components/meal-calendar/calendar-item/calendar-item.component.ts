@@ -1,5 +1,6 @@
 import { Component, Input, ChangeDetectionStrategy } from "@angular/core";
 import type { MealPlanItemSummary } from "@recipesage/prisma";
+import { getMealPlanCook } from "@recipesage/util/shared";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
 
 @Component({
@@ -15,6 +16,10 @@ export class CalendarItemComponent {
     required: true,
   })
   mealItem!: MealPlanItemSummary;
+
+  get cook() {
+    return getMealPlanCook(this.mealItem.notes);
+  }
 
   constructor() {}
 }

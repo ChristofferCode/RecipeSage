@@ -24,6 +24,7 @@ export * from "./getMealSortOrder";
 export * from "./DAY_TITLE_I18N";
 export * from "./SHOPPING_LIST_CATEGORY_I18N";
 export * from "./HOLMGATAN_STORE_SECTIONS";
+export * from "./HOLMGATAN_MEAL_PLAN_COOK";
 export * from "./getLanguageDirection";
 export * from "./discoverCategories";
 export * from "./desktopDownloads";

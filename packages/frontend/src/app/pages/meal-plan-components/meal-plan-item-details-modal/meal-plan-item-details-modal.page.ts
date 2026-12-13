@@ -20,7 +20,13 @@ import { AddRecipeToShoppingListModalPage } from "../../recipe-components/add-re
 
 import dayjs from "dayjs";
 import type { MealPlanItemSummary } from "@recipesage/prisma";
-import { parseNotes, inferRecipeNotation } from "@recipesage/util/shared";
+import {
+  parseNotes,
+  inferRecipeNotation,
+  getMealPlanCook,
+  setMealPlanCook,
+  stripMealPlanCook,
+} from "@recipesage/util/shared";
 import { linkifyHtml } from "../../../utils/linkify";
 import { ServerActionsService } from "../../../services/server-actions.service";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
@@ -49,6 +55,7 @@ import {
   personOutline,
   pinOutline,
   trashOutline,
+  restaurantOutline,
 } from "ionicons/icons";
 import { addIcons } from "ionicons";
 
@@ -87,6 +94,7 @@ export class MealPlanItemDetailsModalPage {
       personOutline,
       pinOutline,
       trashOutline,
+      restaurantOutline,
     });
   }
 
@@ -113,11 +121,49 @@ export class MealPlanItemDetailsModalPage {
 
   parsedNotes: ReturnType<typeof parseNotes> = [];
 
+  private meQuery = this.serverActionsService.users.getMe({ 401: () => {} });
+  me = this.meQuery.value;
+
+  get cook() {
+    return getMealPlanCook(this.mealItem.notes);
+  }
+
+  // Holmgatan: "Jag lagar denna" sparar namnet som en rad i anteckningarna
+  async toggleCook() {
+    const name = this.me()?.name;
+    if (!name) return;
+    const notes = setMealPlanCook(
+      this.mealItem.notes,
+      this.cook === name ? null : name,
+    );
+    const loading = this.loadingService.start();
+    const result =
+      await this.serverActionsService.mealPlans.updateMealPlanItems({
+        mealPlanId: this.mealPlanId,
+        items: [
+          {
+            id: this.mealItem.id,
+            title: this.mealItem.title,
+            recipeId: this.mealItem.recipe?.id || null,
+            meal: this.mealItem.meal,
+            scheduledDate: this.mealItem.scheduled
+              ? dayjs(this.mealItem.scheduled).format("YYYY-MM-DD")
+              : dayjs(this.mealItem.scheduledDate).format("YYYY-MM-DD"),
+            notes,
+          },
+        ],
+      });
+    loading.dismiss();
+    if (!result) return;
+    this.close({ refresh: true });
+  }
+
   ngOnInit() {
-    if (this.mealItem.notes) {
-      this.parsedNotes = parseNotes(this.mealItem.notes, "1", {
+    const notesWithoutCook = stripMealPlanCook(this.mealItem.notes);
+    if (notesWithoutCook) {
+      this.parsedNotes = parseNotes(notesWithoutCook, "1", {
         decimalNotationMode: inferRecipeNotation(
-          { notes: this.mealItem.notes },
+          { notes: notesWithoutCook },
           this.utilService.getCurrentLocale(),
         ),
       }).map((note) => ({

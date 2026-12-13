@@ -67,6 +67,23 @@
         </ion-label>
       </ion-item>
 
+      <!-- Holmgatan: vem som lagar -->
+      <ion-item lines="none">
+        <ion-icon name="restaurant-outline" slot="start"></ion-icon>
+        <ion-label>
+          @if (cook) {
+            <h2>Lagas av {{ cook }}</h2>
+          } @else {
+            <p>Ingen har tagit den här rätten än</p>
+          }
+        </ion-label>
+        @if (me()?.name) {
+          <ion-button slot="end" (click)="toggleCook()" [fill]="cook === me()?.name ? 'outline' : 'solid'">
+            {{ cook === me()?.name ? "Jag lagar inte" : "Jag lagar denna" }}
+          </ion-button>
+        }
+      </ion-item>
+
       @if (parsedNotes.length > 0) {
         <ion-item lines="none">
           <ion-icon name="document-text-outline" slot="start"></ion-icon>

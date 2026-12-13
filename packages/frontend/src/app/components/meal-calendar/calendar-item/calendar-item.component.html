@@ -1,13 +1,6 @@
-<!--<div-->
-<!--class="item-dot"-->
-<!--[ngClass]="{-->
-<!--'breakfast': mealItem.meal === 'breakfast',-->
-<!--'lunch': mealItem.meal === 'lunch',-->
-<!--'dinner': mealItem.meal === 'dinner',-->
-<!--'snacks': mealItem.meal === 'snacks',-->
-<!--'other': mealItem.meal === 'other'-->
-<!--}"-->
-<!--></div>-->
 <span class="item-title">
   {{ mealItem.recipe?.title || mealItem.title }}
 </span>
+@if (cook) {
+  <span class="item-cook">{{ cook }}</span>
+}
