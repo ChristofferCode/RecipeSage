@@ -216,14 +216,58 @@ def api(method: str, path: str, auth: str, body=None, timeout=90):
 REVIEW_FIELDS = ["title", "description", "yield", "activeTime", "totalTime", "ingredients", "instructions", "notes"]
 
 
-def page_text(url: str) -> str:
-    """Sidans synliga text, för sidor där RecipeSage inte hittar något recept."""
-    from html.parser import HTMLParser
+def fetch_html(url: str) -> str:
     if not url.startswith(("http://", "https://")):
         raise ValueError("Ogiltig länk.")
     req = urllib.request.Request(url, headers={"user-agent": "Mozilla/5.0 (RecipeSage Holmgatan)"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        html = r.read(5_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+        return r.read(5_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+
+
+def page_images(url: str, first: str = "") -> list[str]:
+    """Bilder på sidan som kan illustrera receptet: delningsbilden och stora bilder,
+    utan ikoner, avatarer och liknande."""
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin
+    found = [first] if first else []
+    skip_words = ("avatar", "gravatar", "logo", "icon", "pinit", "pidgets", "emoji", "badge", "sprite",
+                  "instagram-feed", "yummly", "/plugins/", "pixel", "spinner", "placeholder")
+
+    def add(src: str | None, width: str | None = None):
+        if not src or src.startswith("data:"):
+            return
+        src = urljoin(url, src.strip().split(" ")[0])
+        low = src.lower()
+        if any(w in low for w in skip_words) or low.split("?")[0].endswith((".svg", ".gif")):
+            return
+        if width and width.isdigit() and int(width) < 300:
+            return
+        if src not in found:
+            found.append(src)
+
+    class Images(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if tag == "meta" and a.get("property") in ("og:image", "og:image:url") or a.get("name") == "twitter:image":
+                add(a.get("content"))
+            elif tag == "img":
+                srcset = a.get("data-lazy-srcset") or a.get("data-srcset") or a.get("srcset")
+                best = None
+                if srcset:  # största varianten
+                    parts = [p.strip().split() for p in srcset.split(",") if p.strip()]
+                    parts = [p for p in parts if len(p) == 2 and p[1].endswith("w") and p[1][:-1].isdigit()]
+                    if parts:
+                        best = max(parts, key=lambda p: int(p[1][:-1]))[0]
+                add(best or a.get("data-lazy-src") or a.get("data-src") or a.get("src"), a.get("width"))
+
+    Images().feed(fetch_html(url))
+    return found[:16]
+
+
+def page_text(url: str) -> str:
+    """Sidans synliga text, för sidor där RecipeSage inte hittar något recept."""
+    from html.parser import HTMLParser
+    html = fetch_html(url)
 
     class Text(HTMLParser):
         skip_tags = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe"}
@@ -366,6 +410,15 @@ def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, b
                     s["recipe_id"] = new_id
             RESULT_FILE.write_text(json.dumps(latest, ensure_ascii=False, indent=1))
         return 200, json.dumps({"id": new_id, "changes": changes}, ensure_ascii=False).encode(), "application/json"
+
+    if method == "POST" and path == "/veckans/api/images":
+        req = json.loads(body or b"{}")
+        try:
+            images = page_images(str(req.get("url", "")), str(req.get("first") or ""))
+        except Exception as e:
+            print("Bildlistfel:", repr(e))
+            images = [req["first"]] if req.get("first") else []
+        return 200, json.dumps({"images": images}).encode(), "application/json"
 
     if method == "POST" and path == "/veckans/api/review":
         try:

@@ -1792,27 +1792,8 @@ export class EditRecipePage {
     // Holmgatan: ett tomt resultat hanteras efter Claude-granskningen nedan,
     // som då läser receptet ur sidans text.
 
-    if (response.imageURL?.trim().length) {
-      const IMAGE_LOADING_TIMEOUT = 3000;
-
-      // Handle very long image fetch. Dismiss loading overlay if image import takes too long.
-      await Promise.race([
-        new Promise((resolve) => setTimeout(resolve, IMAGE_LOADING_TIMEOUT)),
-        (async () => {
-          const imageResponse = await this.multiImageUpload.trackUpload(
-            this.serverActionsService.images.createRecipeImageFromUrl(
-              {
-                url: response.imageURL,
-              },
-              {
-                "*": () => {},
-              },
-            ),
-          );
-          if (imageResponse) this.images.push(imageResponse);
-        })(),
-      ]);
-    }
+    // Holmgatan: användaren väljer själv bland sidans bilder (efter granskningen).
+    const imagesPromise = this.holmgatanFetchImages(url, response.imageURL || "");
 
     loading.dismiss();
 
@@ -1832,6 +1813,61 @@ export class EditRecipePage {
           buttons: [{ text: okay }],
         })
       ).present();
+    }
+
+    const images = await imagesPromise;
+    if (images.length === 1) {
+      this.holmgatanAddImages(images);
+    } else if (images.length > 1) {
+      this.imagePickerUrls = images;
+      this.imagePickerSelected = new Set([images[0]]);
+      this.isImagePickerOpen = true;
+    }
+  }
+
+  isImagePickerOpen = false;
+  imagePickerUrls: string[] = [];
+  imagePickerSelected = new Set<string>();
+
+  async holmgatanFetchImages(url: string, first: string): Promise<string[]> {
+    try {
+      const res = await fetch("/veckans/api/images", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + localStorage.getItem("token"),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ url, first }),
+      });
+      if (res.ok) return (await res.json()).images || [];
+    } catch (e) {
+      console.error(e);
+    }
+    return first.trim() ? [first] : [];
+  }
+
+  toggleImagePick(url: string) {
+    if (this.imagePickerSelected.has(url)) this.imagePickerSelected.delete(url);
+    else this.imagePickerSelected.add(url);
+  }
+
+  submitImagePicker() {
+    this.isImagePickerOpen = false;
+    // Behåll sidans ordning
+    this.holmgatanAddImages(
+      this.imagePickerUrls.filter((u) => this.imagePickerSelected.has(u)),
+    );
+  }
+
+  async holmgatanAddImages(urls: string[]) {
+    for (const url of urls) {
+      const imageResponse = await this.multiImageUpload.trackUpload(
+        this.serverActionsService.images.createRecipeImageFromUrl(
+          { url },
+          { "*": () => {} },
+        ),
+      );
+      if (imageResponse) this.images.push(imageResponse);
     }
   }
 
@@ -1899,8 +1935,7 @@ export class EditRecipePage {
     this.markAsDirty();
 
     const changes = result.changes || [];
-    (
-      await this.alertCtrl.create({
+    const reviewAlert = await this.alertCtrl.create({
         header: changes.length
           ? "Claude har ändrat receptet"
           : "Claude har granskat receptet",
@@ -1921,8 +1956,9 @@ export class EditRecipePage {
               { text: "Behåll" },
             ]
           : [{ text: "OK" }],
-      })
-    ).present();
+      });
+    await reviewAlert.present();
+    await reviewAlert.onDidDismiss();
     return true;
   }
 

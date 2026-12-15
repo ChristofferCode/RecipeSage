@@ -117,6 +117,28 @@
     </alert-modal>
 
     <alert-modal
+      [(isOpen)]="isImagePickerOpen"
+      header="Välj bild"
+      message="Tryck på de bilder du vill ha till receptet."
+      confirmLabel="Lägg till valda"
+      (confirmed)="submitImagePicker()"
+    >
+      <ng-template>
+        <div class="holmgatan-image-picker">
+          @for (url of imagePickerUrls; track url) {
+            <button
+              type="button"
+              [class.selected]="imagePickerSelected.has(url)"
+              (click)="toggleImagePick(url)"
+            >
+              <img [src]="url" alt="" loading="lazy" />
+            </button>
+          }
+        </div>
+      </ng-template>
+    </alert-modal>
+
+    <alert-modal
       [(isOpen)]="isClipDocumentModalOpen"
       header="{{ 'pages.editRecipe.clipDocument.header' | translate }}"
       message="{{ 'pages.editRecipe.clipDocument.message' | translate }}"
