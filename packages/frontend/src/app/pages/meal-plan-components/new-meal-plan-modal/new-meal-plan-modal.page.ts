@@ -1,3 +1,4 @@
+import { getHolmgatanFamilyUserIds } from "../../../utils/holmgatanFamily";
 import { Component, inject, ChangeDetectionStrategy } from "@angular/core";
 import { NavController, ModalController } from "@ionic/angular";
 
@@ -63,6 +64,12 @@ export class NewMealPlanModalPage {
   saving = false;
   customMealOptions: string | null = null;
   selectedCollaboratorIds: any = [];
+  collaboratorsLoaded = false;
+
+  async ngOnInit() {
+    this.selectedCollaboratorIds = await getHolmgatanFamilyUserIds();
+    this.collaboratorsLoaded = true;
+  }
 
   async openCustomMealOptions() {
     const modal = await this.modalCtrl.create({

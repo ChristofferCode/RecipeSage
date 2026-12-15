@@ -21,10 +21,12 @@
 
   <br /><br />
 
-  <select-collaborators
-    [selectedCollaboratorIds]="selectedCollaboratorIds"
-    (selectedCollaboratorIdsChanged)="selectedCollaboratorIds = $event"
-  ></select-collaborators>
+  @if (collaboratorsLoaded) {
+    <select-collaborators
+      [selectedCollaboratorIds]="selectedCollaboratorIds"
+      (selectedCollaboratorIdsChanged)="selectedCollaboratorIds = $event"
+    ></select-collaborators>
+  }
 </ion-content>
 
 <ion-footer class="ion-padding">

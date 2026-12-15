@@ -368,6 +368,13 @@ def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, b
     if not uid:
         return 401, json.dumps({"error": "Logga in i RecipeSage först."}).encode(), "application/json"
 
+    if method == "GET" and path == "/veckans/api/users":
+        # Alla andra användare: nya inköpslistor och måltidsplaner delas med hela familjen.
+        with psycopg.connect(DATABASE_URL) as conn:
+            ids = [str(r[0]) for r in conn.execute(
+                """SELECT id FROM "Users" WHERE id <> %s AND email <> 'assistant@recipesage.com' ORDER BY name""", (uid,))]
+        return 200, json.dumps({"ids": ids}).encode(), "application/json"
+
     if method == "GET" and path == "/veckans/api/latest":
         latest = json.loads(RESULT_FILE.read_text()) if RESULT_FILE.exists() else None
         return 200, json.dumps(latest, ensure_ascii=False).encode(), "application/json"

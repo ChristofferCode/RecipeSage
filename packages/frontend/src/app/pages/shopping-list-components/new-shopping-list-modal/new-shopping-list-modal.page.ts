@@ -1,3 +1,4 @@
+import { getHolmgatanFamilyUserIds } from "../../../utils/holmgatanFamily";
 import {
   Component,
   inject,
@@ -71,6 +72,12 @@ export class NewShoppingListModalPage {
   listTitle = "";
 
   selectedCollaboratorIds: string[] = [];
+  collaboratorsLoaded = false;
+
+  async ngOnInit() {
+    this.selectedCollaboratorIds = await getHolmgatanFamilyUserIds();
+    this.collaboratorsLoaded = true;
+  }
 
   async save() {
     if (this.saving) return;
