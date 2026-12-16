@@ -359,6 +359,47 @@ def import_recipe(url: str, auth: str) -> str:
     return api("POST", "trpc/recipes.createRecipe", auth, recipe)["id"], changes
 
 
+ONBOARDED_FILE = Path(os.environ.get("ONBOARDED_FILE", "/data/onboarded.json"))
+
+
+def onboard_new_users():
+    """Nya användare (t.ex. via inbjudningslänken) läggs till på alla befintliga
+    inköpslistor och måltidsplaner. Varje användare hanteras en gång, så den som
+    senare tas bort från en lista läggs inte tillbaka."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        users = {str(r[0]) for r in conn.execute(
+            """SELECT id FROM "Users" WHERE email <> 'assistant@recipesage.com'""")}
+        if not ONBOARDED_FILE.exists():  # första gången: de som finns är redan hanterade
+            ONBOARDED_FILE.write_text(json.dumps(sorted(users)))
+            return
+        done = set(json.loads(ONBOARDED_FILE.read_text()))
+        for uid in sorted(users - done):
+            for table, col, parent in (("ShoppingList_Collaborators", "shoppingListId", "ShoppingLists"),
+                                       ("MealPlan_Collaborators", "mealPlanId", "MealPlans")):
+                conn.execute(
+                    f'INSERT INTO "{table}" (id, "{col}", "userId", "updatedAt") '
+                    f'SELECT gen_random_uuid(), p.id, %s::uuid, now() FROM "{parent}" p WHERE p."userId" <> %s::uuid '
+                    f'ON CONFLICT DO NOTHING', (uid, uid))
+            conn.commit()
+            print("Ny användare tillagd på befintliga listor:", uid, flush=True)
+            done.add(uid)
+            ONBOARDED_FILE.write_text(json.dumps(sorted(done)))
+
+
+def onboard_loop():
+    import time
+    while True:
+        try:
+            onboard_new_users()
+        except Exception as e:
+            print("Onboarding-fel:", repr(e), flush=True)
+        time.sleep(120)
+
+
+if DATABASE_URL:
+    threading.Thread(target=onboard_loop, daemon=True).start()
+
+
 def handle_veckans(method: str, path: str, headers, body: bytes) -> tuple[int, bytes, str]:
     path = path.split("?")[0]
     if method == "GET" and path in ("/veckans", "/veckans/"):
