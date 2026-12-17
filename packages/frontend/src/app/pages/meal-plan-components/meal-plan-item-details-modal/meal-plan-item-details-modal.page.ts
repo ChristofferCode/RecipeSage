@@ -56,6 +56,7 @@ import {
   pinOutline,
   trashOutline,
   restaurantOutline,
+  peopleOutline,
 } from "ionicons/icons";
 import { addIcons } from "ionicons";
 
@@ -95,6 +96,7 @@ export class MealPlanItemDetailsModalPage {
       pinOutline,
       trashOutline,
       restaurantOutline,
+      peopleOutline,
     });
   }
 
@@ -116,6 +118,7 @@ export class MealPlanItemDetailsModalPage {
   })
   mealItem!: MealPlanItemSummary;
   @Input() customMealOptions: string | null = null;
+  @Input() people: string[] = [];
 
   modal?: HTMLIonModalElement;
 
@@ -132,10 +135,44 @@ export class MealPlanItemDetailsModalPage {
   async toggleCook() {
     const name = this.me()?.name;
     if (!name) return;
-    const notes = setMealPlanCook(
-      this.mealItem.notes,
-      this.cook === name ? null : name,
-    );
+    await this.setCook(this.cook === name ? null : name);
+  }
+
+  // Holmgatan: tilldela rätten till någon i måltidsplanen
+  async assignCook() {
+    const people = [...this.people];
+    if (this.cook && !people.includes(this.cook)) people.push(this.cook);
+    const alert = await this.alertCtrl.create({
+      header: "Vem lagar?",
+      inputs: [
+        ...people.map((name) => ({
+          type: "radio" as const,
+          label: name,
+          value: name,
+          checked: name === this.cook,
+        })),
+        {
+          type: "radio" as const,
+          label: "Ingen",
+          value: "",
+          checked: !this.cook,
+        },
+      ],
+      buttons: [
+        { text: "Avbryt", role: "cancel" },
+        {
+          text: "Spara",
+          handler: (value: string) => {
+            if ((value || null) !== this.cook) this.setCook(value || null);
+          },
+        },
+      ],
+    });
+    await alert.present();
+  }
+
+  async setCook(name: string | null) {
+    const notes = setMealPlanCook(this.mealItem.notes, name);
     const loading = this.loadingService.start();
     const result =
       await this.serverActionsService.mealPlans.updateMealPlanItems({

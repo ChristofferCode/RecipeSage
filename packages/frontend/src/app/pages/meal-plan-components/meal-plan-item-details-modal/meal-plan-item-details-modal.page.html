@@ -83,6 +83,12 @@
           </ion-button>
         }
       </ion-item>
+      @if (people.length > 1) {
+        <ion-item lines="none" button (click)="assignCook()">
+          <ion-icon name="people-outline" slot="start"></ion-icon>
+          <ion-label>Tilldela någon annan</ion-label>
+        </ion-item>
+      }
 
       @if (parsedNotes.length > 0) {
         <ion-item lines="none">

@@ -451,6 +451,17 @@ export class MealPlanPage {
         mealItem,
         mealPlanId: this.mealPlanId,
         customMealOptions: this.mealPlan()?.customMealOptions ?? null,
+        // Holmgatan: de som kan tilldelas rätten (ägare och medarbetare)
+        people: [
+          ...new Set(
+            [
+              this.mealPlan()?.user.name,
+              ...(this.mealPlan()?.collaboratorUsers || []).map(
+                (c) => c.user.name,
+              ),
+            ].filter((n): n is string => !!n),
+          ),
+        ],
       },
     });
     modal.present();
